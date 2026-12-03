@@ -1,36 +1,63 @@
-
 name: Build APK
 
 on:
   push:
-    branches: [ main, master ]
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Extract Game ZIP
-        run: unzip -q WarungMadura-Android.zip
+      - name: Ekstrak proyek dari ZIP
+        run: |
+          ZIP=$(ls *.zip | head -n1)
+          echo "Memakai: $ZIP"
+          unzip -q "$ZIP" -d proj
+          P=$(dirname "$(find proj -name settings.gradle | head -n1)")
+          echo "PROJ=$P" >> "$GITHUB_ENV"
 
-      - name: Set up JDK
-        uses: actions/setup-java@v4
+      - name: Ganti ikon (opsional, kalau ada icon.png atau ic_launcher.png di root repo)
+        run: |
+          ICON=$(ls icon.png ic_launcher.png 2>/dev/null | head -n1 || true)
+          if [ -n "$ICON" ]; then
+            echo "Ikon: $ICON"
+            for d in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+              mkdir -p "$PROJ/app/src/main/res/mipmap-$d"
+              cp "$ICON" "$PROJ/app/src/main/res/mipmap-$d/ic_launcher.png"
+            done
+            grep -q 'android:icon' "$PROJ/app/src/main/AndroidManifest.xml" || sed -i 's|<application|<application android:icon="@mipmap/ic_launcher"|' "$PROJ/app/src/main/AndroidManifest.xml"
+          else
+            echo "Tidak ada icon.png di root repo, pakai ikon dari dalam ZIP"
+          fi
+
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Build APK
-        run: gradle -p WarungMadura-Android assembleDebug
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+      - uses: gradle/actions/setup-gradle@v4
         with:
-          name: Warung-Madura-Simulator-APK
-          path: WarungMadura-Android/app/build/outputs/apk/debug/app-debug.apk
+          gradle-version: '8.7'
+
+      - name: Build APK
+        run: cd "$PROJ" && gradle assembleDebug --no-daemon
+
+      - name: Rapikan nama APK
+        run: cp "$PROJ"/app/build/outputs/apk/debug/*.apk WarungMadura.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WarungMadura-APK
+          path: WarungMadura.apk
+
+      - name: Buat Release (unduh APK langsung)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          name: Warung Madura v${{ github.run_number }}
+          files: WarungMadura.apk
